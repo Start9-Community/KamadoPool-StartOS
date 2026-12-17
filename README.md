@@ -40,7 +40,7 @@ One image, built by this repository's `Dockerfile` from the `kamado/` submodule,
 | Property      | Value                                                                                                                      |
 | ------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | Image         | `main`, custom Dockerfile                                                                                                  |
-| Source        | `kamado/` submodule: CKPool cloned at the commit it pins with its patch series applied, the dashboard, and the Go API      |
+| Source        | `kamado/` submodule: Go API, dashboard, and pinned CKPool with Kamado's patches and `patches/ckpool-zmq-opt-in.patch`        |
 | Architectures | x86_64, aarch64                                                                                                            |
 | Base          | Debian slim, with `curl`, `jq`, `stunnel4` and `openssl` alongside the `ckpool`, `ckpmsg` and `kamado-api` binaries        |
 
@@ -93,7 +93,7 @@ Bitcoin is required and must be running and synced; the service builds block tem
 | ---------- | ----------------- | -------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
 | Bitcoin    | Required, running | `bitcoind`, `sync-progress` | Its `public` volume at `/mnt/bitcoind`, read-only | RPC over the internal bridge with cookie authentication; ZMQ `hashblock` for instant new-block notification |
 
-Sync progress is required deliberately: mining against an unsynced node produces work on a stale tip. Kamado restarts when Bitcoin's bridge addresses, RPC cookie or publication of the `public` volume change. The package passes the RPC address and credentials to both daemons only when it has both the address and the cookie. Without them the dashboard and CKPool are unavailable. On older Bitcoin the package skips the missing volume mount and the Bitcoin RPC check says to update Bitcoin, even when the dashboard cannot start. With RPC configured, both daemons use RPC polling when ZMQ is disabled in Configure or Bitcoin has no ZMQ block endpoint.
+Sync progress is required deliberately: mining against an unsynced node produces work on a stale tip. Kamado restarts when Bitcoin's bridge addresses, RPC cookie or publication of the `public` volume change. The package passes the RPC address and credentials to both daemons only when it has both the address and the cookie. Without them the dashboard and CKPool are unavailable. On older Bitcoin the package skips the missing volume mount and the Bitcoin RPC check says to update Bitcoin, even when the dashboard cannot start. Both daemons subscribe to ZMQ only when ZMQ is enabled in Configure and Bitcoin publishes a block endpoint. Without a ZMQ feed, block detection uses RPC polling.
 
 ## Network Access and Interfaces
 

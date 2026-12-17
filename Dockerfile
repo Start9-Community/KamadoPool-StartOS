@@ -7,8 +7,10 @@ WORKDIR /build
 COPY kamado/ckpool/CKPOOL_REPO kamado/ckpool/CKPOOL_COMMIT ./
 RUN git clone "$(cat CKPOOL_REPO)" ckpool && git -C ckpool checkout "$(cat CKPOOL_COMMIT)"
 COPY kamado/ckpool/patches/ /tmp/kamado-patches/
+COPY patches/ckpool-zmq-opt-in.patch /tmp/
 RUN set -eux; cd ckpool; \
-    for p in /tmp/kamado-patches/*.patch; do git apply --verbose "$p"; done
+    for p in /tmp/kamado-patches/*.patch; do git apply --verbose "$p"; done; \
+    git apply --verbose /tmp/ckpool-zmq-opt-in.patch
 # -march=native dropped from upstream's CFLAGS so the binary runs on any CPU of the target arch
 RUN cd ckpool \
     && ./autogen.sh \

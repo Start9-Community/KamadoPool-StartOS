@@ -1,0 +1,27 @@
+An omitted or empty zmqblock disables the subscriber.
+Retire when the pinned CKPool disables ZMQ for an omitted or empty zmqblock.
+
+diff --git a/src/ckpool.c b/src/ckpool.c
+--- a/src/ckpool.c
++++ b/src/ckpool.c
+@@ -1792,8 +1792,6 @@
+ 		quit(0, "No proxy entries found in config file %s", ckp.config);
+ 	if (ckp.redirector && !ckp.redirecturls)
+ 		quit(0, "No redirect entries found in config file %s", ckp.config);
+-	if (!ckp.zmqblock)
+-		ckp.zmqblock = "tcp://127.0.0.1:28332";
+ 
+ 	/* Create the log directory */
+ 	trail_slash(&ckp.logdir);
+diff --git a/src/stratifier.c b/src/stratifier.c
+--- a/src/stratifier.c
++++ b/src/stratifier.c
+@@ -8632,7 +8632,7 @@
+ 		create_pthread(&pth_statsupdate, statsupdate, ckp);
+ 
+ 	mutex_init(&sdata->share_lock);
+-	if (!ckp->proxy)
++	if (!ckp->proxy && ckp->zmqblock && *ckp->zmqblock)
+ 		create_pthread(&pth_zmqnotify, zmqnotify, ckp);
+ 
+ 	ckp->stratifier_ready = true;

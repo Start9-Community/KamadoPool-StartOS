@@ -4,7 +4,9 @@ Kamado Pool is built from the `kamado/` git submodule
 (<https://github.com/carbonatedberry/KamadoPool>): the patched ckpool, the Go API
 and the Svelte dashboard all come from whatever commit it points at. There is no
 `dockerTag`. ckpool's own pin (`kamado/ckpool/CKPOOL_COMMIT`) travels with the
-submodule.
+submodule. Check the retirement condition in
+[`patches/ckpool-zmq-opt-in.patch`](patches/ckpool-zmq-opt-in.patch) when moving
+that pin.
 
 ## Determining the upstream version
 
