@@ -93,7 +93,7 @@ Bitcoin is required and must be running and synced; the service builds block tem
 | ---------- | ----------------- | -------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------ |
 | Bitcoin    | Required, running | `bitcoind`, `sync-progress` | Its `public` volume at `/mnt/bitcoind`, read-only | RPC over the internal bridge with cookie authentication; ZMQ `hashblock` for instant new-block notification |
 
-Sync progress is required deliberately: mining against an unsynced node produces work on a stale tip. The RPC address, ZMQ address and cookie are all read reactively, so Bitcoin being installed, restarted, re-bound or removed heals the service with a restart, while a routine Bitcoin update does not restart it. Until Bitcoin is reachable the dashboard runs with placeholder credentials and reports it as unreachable, and `kamado-ckpool-run.sh` keeps CKPool from starting. The same holds while the installed Bitcoin is too old to publish its `public` volume: the mount is declared only when Bitcoin's manifest lists that volume, the `bitcoin` check asks for Bitcoin to be updated, and the watched manifest restarts the service once it is.
+Sync progress is required deliberately: mining against an unsynced node produces work on a stale tip. Kamado restarts when Bitcoin's bridge addresses, RPC cookie or publication of the `public` volume change. The package passes the RPC address and credentials to both daemons only when it has both the address and the cookie. Without them the dashboard and CKPool are unavailable. On older Bitcoin the package skips the missing volume mount and the Bitcoin RPC check says to update Bitcoin, even when the dashboard cannot start. With RPC configured, both daemons use RPC polling when ZMQ is disabled in Configure or Bitcoin has no ZMQ block endpoint.
 
 ## Network Access and Interfaces
 
@@ -145,15 +145,15 @@ The service is never held on a prompt: its own controls are always available, an
 
 ## Health Checks
 
-Six checks: one per daemon, one for the dependency, and three conditions that process state alone cannot reveal.
+Daemon checks cover the listening ports. Separate checks report Bitcoin RPC, block submission, and ZMQ health.
 
 | Check        | Displayed        | Probes                                                                 | Grace period | Failure means                                                              | Remediation                                                                          |
 | ------------ | ---------------- | ---------------------------------------------------------------------- | ------------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `api`        | Web Dashboard    | Port 8080 listening                                                    | 15 s         | `kamado-api` is not serving                                                | Service logs; it exits if `BITCOIN_RPC_*` are unset, which the package never leaves them |
-| `ckpool`     | Stratum Server   | Port 3333 listening                                                    | 30 s         | CKPool is not up — usually still waiting for Bitcoin                       | Check Bitcoin is running and reachable; `kamado-ckpool-run.sh` logs each retry       |
-| `bitcoin`    | Bitcoin RPC      | `/api/health` reports Bitcoin reachable                                | none         | `kamado-api` cannot call Bitcoin's RPC; the message carries the last error | Bitcoin stopped, restarted (new cookie), unsynced, or too old to publish its `public` volume (the message then says to update it); the service restarts itself on a cookie or address change, and once a Bitcoin update adds the volume |
+| `api`        | Web Dashboard    | Port 8080 listening                                                    | 15 s         | `kamado-api` is not serving                                                | Check Bitcoin RPC and the service logs                                               |
+| `ckpool`     | Stratum Server   | Port 3333 listening                                                    | 30 s         | CKPool is not up — usually waiting for Bitcoin                             | Check Bitcoin RPC and the service logs                                               |
+| `bitcoin`    | Bitcoin RPC      | RPC address and cookie, then Bitcoin reachability from `/api/health`    | none         | Bitcoin RPC is not configured or `kamado-api` cannot reach it              | Start Bitcoin, or update it if the check asks for an update                          |
 | `submit-gap` | Block Submission | `/api/health` submit gap is zero                                       | none         | A solved block was submitted but Bitcoin never confirmed it                | Investigate immediately in Bitcoin's logs; this is the one check worth an alarm      |
-| `zmq`        | ZMQ Block Feed   | `/api/health` ZMQ feed not stale; only present when ZMQ is enabled     | none         | No ZMQ event for a long while; detection has fallen back to RPC polling    | Accept the task on Bitcoin, or check its ZMQ publishers                              |
+| `zmq`        | ZMQ Block Feed   | ZMQ endpoint and `/api/health` feed status; only when ZMQ is enabled     | none         | No ZMQ block endpoint, or the feed is stale                                | Accept the task on Bitcoin, or check its ZMQ publishers                              |
 | `stunnel`    | Stratum TLS      | Port 3334 listening; only present when local TLS is enabled            | none         | Miners using the local TLS endpoint cannot connect                         | Service logs; run Regenerate TLS Certificate if the certificate files are damaged    |
 
 ## Backups and Restore

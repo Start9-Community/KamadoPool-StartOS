@@ -45,21 +45,27 @@ export const tlsVolumeFiles = [
   'tls/fingerprint.txt',
 ]
 
-export const healthUrl = `http://127.0.0.1:${uiPort}/api/health`
-
-export type HealthPayload = {
-  ok: boolean
-  ckpool: boolean
+type HealthPayload = {
   bitcoin: boolean
   submit_gap: number
+  zmq_has_event: boolean
   zmq_stale: boolean
   last_error?: string
 }
 
-export async function fetchJson<Res>(url: string): Promise<Res | null> {
+export function fetchHealth() {
+  return fetchJson<HealthPayload>(`http://127.0.0.1:${uiPort}/api/health`, 503)
+}
+
+export async function fetchJson<Res>(
+  url: string,
+  acceptedErrorStatus?: number,
+): Promise<Res | null> {
   try {
     const res = await fetch(url, { signal: AbortSignal.timeout(10_000) })
-    return res.ok ? ((await res.json()) as Res) : null
+    return res.ok || res.status === acceptedErrorStatus
+      ? ((await res.json()) as Res)
+      : null
   } catch {
     return null
   }
