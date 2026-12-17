@@ -13,9 +13,7 @@ import {
   ckpoolRoot,
   ckpoolSocketDir,
   ckpoolTlsLoopbackPort,
-  fetchJson,
-  HealthPayload,
-  healthUrl,
+  fetchHealth,
   kamadoDataDir,
   kamadoDbPath,
   kamadoRoot,
@@ -95,11 +93,19 @@ export const main = sdk.setupMain(async ({ effects }) => {
       .const(effects),
   )
 
-  // Placeholders keep the dashboard up while bitcoind is absent; the watches above heal main once it appears
-  const rpcAddr = bitcoind.rpc ?? '127.0.0.1:8332'
-  const rpcUser = cookie?.user ?? '__cookie__'
-  const rpcPassword = cookie?.password ?? 'bitcoind-not-yet-available'
-  const zmqBlock = bitcoind.zmqBlock ? `tcp://${bitcoind.zmqBlock}` : ''
+  const rpc =
+    bitcoind.rpc && cookie ? { address: bitcoind.rpc, ...cookie } : null
+  const rpcEnv = rpc
+    ? {
+        BITCOIN_RPC_URL: `http://${rpc.address}`,
+        BITCOIN_RPC_USER: rpc.user,
+        BITCOIN_RPC_PASSWORD: rpc.password,
+      }
+    : {}
+  const zmqBlock =
+    store.zmqEnabled && bitcoind.zmqBlock
+      ? `tcp://${bitcoind.zmqBlock}`
+      : undefined
 
   // Rendered onto the subcontainer rootfs so the RPC credentials never land on a volume.
   // kamado-ckpool-run.sh fills in @SELFTEST_ADDRESS@ once it knows the chain.
@@ -108,9 +114,16 @@ export const main = sdk.setupMain(async ({ effects }) => {
     `${rootfs}/etc/ckpool/ckpool.conf.template`,
     JSON.stringify(
       {
-        btcd: [
-          { url: rpcAddr, auth: rpcUser, pass: rpcPassword, notify: false },
-        ],
+        btcd: rpc
+          ? [
+              {
+                url: rpc.address,
+                auth: rpc.user,
+                pass: rpc.password,
+                notify: false,
+              },
+            ]
+          : undefined,
         btcaddress: '@SELFTEST_ADDRESS@',
         btcsig: store.coinbaseTag,
         blockpoll: 100,
@@ -120,7 +133,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
         startdiff: store.startDiff,
         maxdiff: store.maxDiff,
         dropidle: store.dropIdle,
-        zmqblock: zmqBlock || 'tcp://127.0.0.1:28332',
+        zmqblock: zmqBlock,
         logdir: ckpoolLogDir,
       },
       null,
@@ -153,6 +166,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     )
   }
 
+  const reportOnce = { gracePeriod: 0, trigger: sdk.trigger.onceTrigger }
   const apiUnreachable = {
     result: 'failure',
     message: i18n('Kamado API is unreachable, service may be down'),
@@ -182,11 +196,9 @@ export const main = sdk.setupMain(async ({ effects }) => {
           CKPOOL_SOCKDIR: ckpoolSocketDir,
           CKPOOL_LOGFILE: ckpoolLogFile,
           DB_PATH: kamadoDbPath,
-          BITCOIN_RPC_URL: `http://${rpcAddr}`,
-          BITCOIN_RPC_USER: rpcUser,
-          BITCOIN_RPC_PASSWORD: rpcPassword,
+          ...rpcEnv,
           POLL_INTERVAL: '5s',
-          BITCOIN_ZMQ_BLOCK: store.zmqEnabled ? zmqBlock : '',
+          BITCOIN_ZMQ_BLOCK: zmqBlock,
           MEMPOOL_BASE_URL: store.mempoolExplorerUrl ?? '',
           STRATUM_SERVERS: JSON.stringify(stratumServers(tlsDomains)),
         },
@@ -207,9 +219,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
       exec: {
         command: ['kamado-ckpool-run.sh'],
         env: {
-          BITCOIN_RPC_URL: `http://${rpcAddr}`,
-          BITCOIN_RPC_USER: rpcUser,
-          BITCOIN_RPC_PASSWORD: rpcPassword,
+          ...rpcEnv,
           CKPOOL_SOCKDIR: ckpoolSocketDir,
         },
       },
@@ -229,17 +239,17 @@ export const main = sdk.setupMain(async ({ effects }) => {
     .addHealthCheck('bitcoin', {
       ready: {
         display: i18n('Bitcoin RPC'),
-        ...(hasRpcVolume === false && {
-          gracePeriod: 0,
-          trigger: sdk.trigger.onceTrigger,
-        }),
+        ...(!rpc && reportOnce),
         fn: async () => {
-          if (hasRpcVolume === false)
+          if (!rpc)
             return {
               result: 'failure',
-              message: i18n('Update Bitcoin so Kamado Pool can connect to it'),
+              message:
+                hasRpcVolume === false
+                  ? i18n('Update Bitcoin so Kamado Pool can connect to it')
+                  : i18n('Bitcoin RPC is unreachable'),
             }
-          const h = await fetchJson<HealthPayload>(healthUrl)
+          const h = await fetchHealth()
           if (!h) return apiUnreachable
           if (h.bitcoin)
             return { result: 'success', message: i18n('Connected to Bitcoin') }
@@ -251,13 +261,13 @@ export const main = sdk.setupMain(async ({ effects }) => {
           }
         },
       },
-      requires: ['api'],
+      requires: rpc ? ['api'] : [],
     })
     .addHealthCheck('submit-gap', {
       ready: {
         display: i18n('Block Submission'),
         fn: async () => {
-          const h = await fetchJson<HealthPayload>(healthUrl)
+          const h = await fetchHealth()
           if (!h) return apiUnreachable
           if (!h.submit_gap)
             return {
@@ -280,8 +290,14 @@ export const main = sdk.setupMain(async ({ effects }) => {
         ? {
             ready: {
               display: i18n('ZMQ Block Feed'),
+              ...(!zmqBlock && reportOnce),
               fn: async () => {
-                const h = await fetchJson<HealthPayload>(healthUrl)
+                if (!zmqBlock)
+                  return {
+                    result: 'failure',
+                    message: i18n('Bitcoin has no ZMQ block endpoint'),
+                  }
+                const h = await fetchHealth()
                 if (!h) return apiUnreachable
                 if (h.zmq_stale)
                   return {
@@ -290,13 +306,18 @@ export const main = sdk.setupMain(async ({ effects }) => {
                       'ZMQ block feed is stale, block notifications are falling back to RPC polling',
                     ),
                   }
+                if (!h.zmq_has_event)
+                  return {
+                    result: 'loading',
+                    message: i18n('no event yet since startup'),
+                  }
                 return {
                   result: 'success',
                   message: i18n('ZMQ block notifications are flowing'),
                 }
               },
             },
-            requires: ['api'],
+            requires: zmqBlock ? ['api'] : [],
           }
         : null,
     )
